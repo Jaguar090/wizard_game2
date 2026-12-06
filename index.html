@@ -1,0 +1,931 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <meta name="pillowfort:mobile-ready">
+  <title>秘術の杖・AR決闘</title>
+  <script src="https://www.gstatic.com/pillowfort/storage/v1.js" crossorigin="anonymous"></script><script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/",
+      "@dimforge/rapier3d-compat": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/dist/rapier.mjs"
+    }
+  }
+  </script>
+  <style>
+    @font-face {
+      font-family: 'Spectral';
+      src: url('assets/fonts/Spectral-Regular.ttf') format('truetype');
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Spectral';
+      src: url('assets/fonts/Spectral-Bold.ttf') format('truetype');
+      font-weight: 700;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    :root {
+      --gold: #e6c278;
+      --gold-dim: #9c7c40;
+      --parchment: #f5ebd6;
+      --ink: #130f18;
+      --panel-bg: rgba(16, 12, 24, 0.78);
+      --panel-border: rgba(230, 194, 120, 0.45);
+      --ignis: #ff6b2b;
+      --glacies: #46d8ff;
+      --ventus: #b975ff;
+      --aegis: #f7d154;
+      --danger: #ff3f5b;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100vw;
+      height: 100dvh;
+      overflow: hidden;
+      background: #0c0912;
+      color: var(--parchment);
+      font-family: 'Spectral', 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif JP', Georgia, serif;
+    }
+
+    #viewport {
+      position: relative;
+      width: 100vw;
+      height: 100dvh;
+      overflow: hidden;
+    }
+
+    #webcam-video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+      opacity: 0;
+      transition: opacity 0.4s ease;
+      z-index: 0;
+      pointer-events: none;
+    }
+    #webcam-video.active {
+      opacity: 1;
+    }
+
+    #game-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      touch-action: none;
+      z-index: 1;
+    }
+
+    /* Damage / Shield screen vignette */
+    #screen-fx {
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
+      transition: box-shadow 0.18s ease-out;
+    }
+    #screen-fx.damage {
+      box-shadow: inset 0 0 90px 28px rgba(255, 48, 72, 0.75);
+    }
+    #screen-fx.block {
+      box-shadow: inset 0 0 80px 20px rgba(247, 209, 84, 0.65);
+    }
+
+    /* Aim Reticle */
+    #reticle {
+      --reticle-color: var(--gold);
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 56px;
+      height: 56px;
+      transform: translate(-50%, -50%);
+      z-index: 3;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.2s ease, width 0.14s ease, height 0.14s ease;
+    }
+    #reticle.visible {
+      opacity: 1;
+    }
+    #reticle.target-lock {
+      width: 66px;
+      height: 66px;
+    }
+    .reticle-ring {
+      position: absolute;
+      inset: 0;
+      border: 2px solid var(--reticle-color);
+      border-radius: 50%;
+      box-shadow: 0 0 12px color-mix(in srgb, var(--reticle-color) 70%, transparent),
+                  inset 0 0 8px color-mix(in srgb, var(--reticle-color) 40%, transparent);
+      animation: spinSlow 8s linear infinite;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    #reticle.target-lock .reticle-ring {
+      border-width: 2.5px;
+      box-shadow: 0 0 20px color-mix(in srgb, var(--reticle-color) 92%, #fff),
+                  inset 0 0 12px color-mix(in srgb, var(--reticle-color) 65%, transparent);
+      animation-duration: 3.2s;
+    }
+    .reticle-ring::before, .reticle-ring::after {
+      content: '';
+      position: absolute;
+      left: 50%;
+      top: -5px;
+      width: 6px;
+      height: 6px;
+      background: #fff;
+      border-radius: 50%;
+      transform: translateX(-50%);
+      box-shadow: 0 0 8px var(--reticle-color);
+    }
+    .reticle-ring::after {
+      top: auto;
+      bottom: -5px;
+    }
+    .reticle-dot {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 6px;
+      height: 6px;
+      background: #fff;
+      border-radius: 50%;
+      transform: translate(-50%, -50%);
+      box-shadow: 0 0 10px #fff;
+      transition: transform 0.12s ease, background 0.15s ease;
+    }
+    #reticle.wand-locked .reticle-dot {
+      background: #7effbe;
+      box-shadow: 0 0 12px #42e89d, 0 0 4px #fff;
+      transform: translate(-50%, -50%) scale(1.25);
+    }
+    #reticle.primed .reticle-ring {
+      border-width: 3px;
+      box-shadow: 0 0 26px var(--reticle-color), inset 0 0 16px var(--reticle-color);
+      animation: spinSlow 1.6s linear infinite;
+    }
+    @keyframes spinSlow {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    @keyframes primedPulse {
+      0%, 100% {
+        box-shadow: 0 0 16px color-mix(in srgb, var(--spell-color, #e6c278) 75%, #fff);
+        transform: translateY(-2px);
+      }
+      50% {
+        box-shadow: 0 0 28px var(--spell-color, #e6c278), 0 0 10px #fff;
+        transform: translateY(-4px) scale(1.03);
+      }
+    }
+
+    /* HUD Layer */
+    #hud {
+      position: absolute;
+      inset: 0;
+      z-index: 4;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 16px 20px;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+    }
+    #hud.visible {
+      opacity: 1;
+    }
+
+    .hud-top {
+      display: grid;
+      grid-template-columns: minmax(180px, 1fr) auto minmax(180px, 1fr);
+      align-items: start;
+      gap: 12px;
+    }
+
+    .hud-plate {
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 8px;
+      padding: 10px 14px;
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 238, 196, 0.14);
+      backdrop-filter: blur(4px);
+    }
+
+    .hud-stats {
+      justify-self: start;
+      min-width: 210px;
+    }
+    .hp-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 13px;
+      letter-spacing: 0.06em;
+      margin-bottom: 5px;
+      color: var(--gold);
+      text-shadow: 0 1px 3px rgba(0,0,0,0.9);
+    }
+    .hp-bar-bg {
+      width: 100%;
+      height: 11px;
+      background: rgba(8, 6, 14, 0.85);
+      border: 1px solid rgba(230, 194, 120, 0.4);
+      border-radius: 99px;
+      overflow: hidden;
+      margin-bottom: 8px;
+    }
+    .hp-bar-fill {
+      height: 100%;
+      width: 100%;
+      background: linear-gradient(90deg, #c9324b, #ff6b6b);
+      box-shadow: 0 0 10px rgba(255, 80, 96, 0.6);
+      transition: width 0.2s ease;
+    }
+    .score-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 14px;
+      color: var(--parchment);
+    }
+    .score-val {
+      font-weight: 700;
+      color: var(--gold);
+    }
+
+    .hud-center-top {
+      justify-self: center;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+    .wave-badge {
+      padding: 6px 18px;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: var(--gold);
+      border-radius: 99px;
+    }
+    #voice-banner {
+      min-height: 24px;
+      padding: 4px 14px;
+      border-radius: 99px;
+      font-size: 13px;
+      background: rgba(16, 12, 24, 0.72);
+      border: 1px solid rgba(230, 194, 120, 0.35);
+      color: #e9e0cc;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+      max-width: min(540px, 90vw);
+      white-space: normal;
+      overflow-wrap: break-word;
+      line-height: 1.35;
+    }
+    #voice-banner.show {
+      opacity: 1;
+    }
+
+    #incoming-alert {
+      padding: 6px 18px;
+      border-radius: 6px;
+      background: rgba(140, 16, 36, 0.88);
+      border: 1px solid #ff7c90;
+      color: #fff;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      box-shadow: 0 0 18px rgba(255, 63, 91, 0.7);
+      opacity: 0;
+      transform: scale(0.95);
+      transition: opacity 0.15s ease, transform 0.15s ease;
+    }
+    #incoming-alert.show {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    .hud-controls-top {
+      justify-self: end;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 7px;
+      pointer-events: auto;
+    }
+    .hud-btn-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    .icon-btn {
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      color: var(--parchment);
+      font-family: inherit;
+      font-size: 12px;
+      padding: 7px 11px;
+      border-radius: 6px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background 0.15s, border-color 0.15s, transform 0.1s;
+    }
+    .icon-btn:hover {
+      background: rgba(45, 34, 62, 0.9);
+      border-color: var(--gold);
+    }
+    .icon-btn:active {
+      transform: scale(0.96);
+    }
+    .icon-btn.active {
+      border-color: #42e89d;
+      color: #9bf5cb;
+      box-shadow: 0 0 10px rgba(66, 232, 157, 0.35);
+    }
+
+    #marker-panel {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+      backdrop-filter: blur(4px);
+    }
+    #marker-panel.visible {
+      display: flex;
+    }
+    .marker-status {
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      color: #d6c8a8;
+      margin-right: 4px;
+    }
+    .marker-status.locked {
+      color: #7effbe;
+      text-shadow: 0 0 8px rgba(66, 232, 157, 0.55);
+    }
+    .marker-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 8px;
+      border-radius: 99px;
+      border: 1px solid rgba(230, 194, 120, 0.32);
+      background: rgba(14, 10, 22, 0.8);
+      color: var(--parchment);
+      font-family: inherit;
+      font-size: 11.5px;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s, transform 0.1s;
+    }
+    .marker-btn:hover {
+      border-color: var(--gold);
+      background: rgba(40, 30, 58, 0.9);
+    }
+    .marker-btn.selected {
+      border-color: var(--gold);
+      background: rgba(230, 194, 120, 0.22);
+      color: #fff;
+      font-weight: 700;
+      box-shadow: 0 0 8px rgba(230, 194, 120, 0.35);
+    }
+    .marker-swatch {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      display: inline-block;
+      box-shadow: 0 0 6px currentColor;
+    }
+
+    /* Center Floating Callout (Spell Cast / Perfect Block / Wave Clear) */
+    #callout {
+      position: absolute;
+      left: 50%;
+      top: 30%;
+      transform: translate(-50%, -50%) scale(0.9);
+      max-width: 86vw;
+      font-size: clamp(20px, 3vw, 32px);
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      color: var(--gold);
+      text-shadow: 0 2px 14px rgba(0, 0, 0, 0.95), 0 0 18px rgba(230, 194, 120, 0.7);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.25s ease;
+      text-align: center;
+      white-space: normal;
+      overflow-wrap: break-word;
+    }
+    #callout.show {
+      opacity: 1;
+      transform: translate(-50%, -50%) scale(1);
+    }
+
+    /* Media Diagnostics & Reconnect Banner */
+    #media-alert {
+      display: none;
+      pointer-events: auto;
+      max-width: min(760px, 94vw);
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: rgba(20, 14, 30, 0.9);
+      border: 1px solid rgba(230, 194, 120, 0.55);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+      color: var(--parchment);
+      font-size: 12.5px;
+      line-height: 1.45;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    #media-alert.visible {
+      display: flex;
+    }
+    #media-alert-text {
+      flex: 1 1 240px;
+      white-space: normal;
+      overflow-wrap: break-word;
+    }
+    .media-alert-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-shrink: 0;
+    }
+    .reconnect-btn {
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--gold);
+      background: linear-gradient(180deg, rgba(230, 194, 120, 0.28), rgba(156, 124, 64, 0.24));
+      color: #fff3d2;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.15s, transform 0.1s;
+    }
+    .reconnect-btn:hover {
+      background: linear-gradient(180deg, rgba(230, 194, 120, 0.42), rgba(156, 124, 64, 0.36));
+    }
+    .reconnect-btn:active {
+      transform: scale(0.97);
+    }
+    .dismiss-btn {
+      padding: 6px 10px;
+      border-radius: 6px;
+      border: 1px solid rgba(230, 194, 120, 0.3);
+      background: rgba(14, 10, 22, 0.75);
+      color: #cfc3ad;
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .dismiss-btn:hover {
+      border-color: var(--gold);
+      color: #fff;
+    }
+    .title-policy-note {
+      margin-top: 12px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      background: rgba(34, 22, 18, 0.78);
+      border: 1px solid rgba(230, 194, 120, 0.4);
+      font-size: 12px;
+      line-height: 1.45;
+      color: #f4d998;
+      display: none;
+    }
+    .title-policy-note.visible {
+      display: block;
+    }
+
+    /* Bottom Spell Bar */
+    .hud-bottom {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+    .mode-hint {
+      font-size: 12px;
+      color: rgba(245, 235, 214, 0.85);
+      background: rgba(12, 9, 18, 0.65);
+      padding: 4px 12px;
+      border-radius: 99px;
+      border: 1px solid rgba(230, 194, 120, 0.22);
+      text-shadow: 0 1px 2px #000;
+    }
+    .spell-bar {
+      display: flex;
+      gap: 10px;
+      pointer-events: auto;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .spell-btn {
+      position: relative;
+      min-width: 132px;
+      padding: 9px 13px;
+      border-radius: 10px;
+      background: linear-gradient(180deg, rgba(28, 22, 40, 0.9), rgba(14, 10, 22, 0.92));
+      border: 1.5px solid rgba(230, 194, 120, 0.38);
+      color: var(--parchment);
+      font-family: inherit;
+      cursor: pointer;
+      text-align: left;
+      overflow: hidden;
+      transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .spell-btn:hover {
+      transform: translateY(-2px);
+      border-color: var(--gold);
+    }
+    .spell-btn:active {
+      transform: scale(0.97);
+    }
+    .spell-btn.selected {
+      border-color: var(--spell-color, var(--gold));
+      box-shadow: 0 0 16px color-mix(in srgb, var(--spell-color, #e6c278) 55%, transparent);
+    }
+    .spell-btn.primed {
+      border-color: #fff;
+      background: linear-gradient(180deg, color-mix(in srgb, var(--spell-color, #e6c278) 38%, #1e162e), rgba(14, 10, 22, 0.95));
+      animation: primedPulse 0.85s ease-in-out infinite;
+    }
+    .spell-btn .spell-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 2px;
+    }
+    .spell-key {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: rgba(230, 194, 120, 0.18);
+      color: var(--gold);
+      border: 1px solid rgba(230, 194, 120, 0.35);
+    }
+    .spell-role {
+      font-size: 11px;
+      color: var(--spell-color, var(--gold));
+      font-weight: 700;
+    }
+    .spell-name {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: #fff;
+    }
+    .spell-cd-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(6, 4, 12, 0.72);
+      transform-origin: bottom;
+      transform: scaleY(0);
+      pointer-events: none;
+    }
+
+    /* Title & End Overlays */
+    .overlay-screen {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: radial-gradient(circle at 50% 42%, rgba(22, 16, 36, 0.42), rgba(8, 6, 14, 0.84));
+      transition: opacity 0.3s ease;
+    }
+    .overlay-screen.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .arcane-frame {
+      max-width: 560px;
+      width: 100%;
+      padding: 28px 30px;
+      background: linear-gradient(180deg, rgba(22, 16, 34, 0.88), rgba(12, 9, 20, 0.92));
+      border: 1.5px solid var(--gold);
+      border-radius: 12px;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.75), 0 0 32px rgba(230, 194, 120, 0.18);
+      text-align: center;
+      position: relative;
+    }
+    .arcane-subtitle {
+      font-size: 12px;
+      letter-spacing: 0.28em;
+      color: var(--gold);
+      margin-bottom: 6px;
+      text-transform: uppercase;
+    }
+    .arcane-title {
+      font-size: clamp(28px, 4.8vw, 44px);
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      color: #fff7e4;
+      text-shadow: 0 2px 16px rgba(230, 194, 120, 0.55);
+      margin-bottom: 10px;
+    }
+    .arcane-desc {
+      font-size: 14px;
+      line-height: 1.65;
+      color: #dcd0b8;
+      margin-bottom: 18px;
+    }
+
+    .spell-guide {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+      margin-bottom: 20px;
+      text-align: left;
+    }
+    .spell-guide-item {
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: rgba(10, 8, 16, 0.65);
+      border: 1px solid rgba(230, 194, 120, 0.25);
+      font-size: 12.5px;
+      line-height: 1.4;
+    }
+    .spell-guide-item strong {
+      display: block;
+      font-size: 14px;
+      margin-bottom: 2px;
+    }
+
+    .cta-row {
+      display: flex;
+      gap: 12px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+    .primary-btn {
+      padding: 13px 34px;
+      font-family: inherit;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: #191108;
+      background: linear-gradient(180deg, #f5d88e, #c99944);
+      border: 1.5px solid #fff0c2;
+      border-radius: 8px;
+      cursor: pointer;
+      box-shadow: 0 4px 20px rgba(230, 194, 120, 0.45);
+      transition: transform 0.12s ease, filter 0.15s ease;
+    }
+    .primary-btn:hover {
+      filter: brightness(1.08);
+      transform: translateY(-1px);
+    }
+    .primary-btn:active {
+      transform: scale(0.97);
+    }
+    .secondary-btn {
+      padding: 12px 20px;
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--gold);
+      background: rgba(24, 18, 36, 0.85);
+      border: 1px solid var(--panel-border);
+      border-radius: 8px;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .secondary-btn:hover {
+      border-color: var(--gold);
+      background: rgba(44, 32, 62, 0.9);
+    }
+
+    .result-stats {
+      display: flex;
+      justify-content: center;
+      gap: 24px;
+      margin: 14px 0 22px;
+      font-size: 15px;
+    }
+    .result-stat-box {
+      padding: 10px 18px;
+      border-radius: 8px;
+      background: rgba(10, 8, 16, 0.65);
+      border: 1px solid rgba(230, 194, 120, 0.28);
+    }
+    .result-stat-box span {
+      display: block;
+      font-size: 11px;
+      color: var(--gold-dim);
+      margin-bottom: 2px;
+    }
+    .result-stat-box strong {
+      font-size: 22px;
+      color: var(--gold);
+    }
+
+    @media (max-width: 780px) {
+      #hud { padding: 10px 12px; }
+      .hud-top { grid-template-columns: 1fr auto; }
+      .hud-center-top { grid-column: 1 / -1; order: 3; }
+      .spell-btn { min-width: 112px; padding: 7px 10px; }
+      .spell-name { font-size: 13px; }
+      .arcane-frame { padding: 20px 18px; }
+      .spell-guide { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport">
+    <video id="webcam-video" autoplay playsinline muted></video>
+    <canvas id="game-canvas"></canvas>
+    <div id="screen-fx"></div>
+
+    <div id="reticle">
+      <div class="reticle-ring"></div>
+      <div class="reticle-dot"></div>
+    </div>
+
+    <div id="hud">
+      <div class="hud-top">
+        <div class="hud-plate hud-stats">
+          <div class="hp-header">
+            <span>魔導師の体力</span>
+            <span id="hp-text">100 / 100</span>
+          </div>
+          <div class="hp-bar-bg">
+            <div id="hp-fill" class="hp-bar-fill"></div>
+          </div>
+          <div class="score-row">
+            <span>得点: <span id="score-val" class="score-val">0</span></span>
+            <span>連撃: <span id="combo-val" class="score-val">0</span></span>
+          </div>
+        </div>
+
+        <div class="hud-center-top">
+          <div id="wave-badge" class="hud-plate wave-badge">第1波・装甲石ゴーレム</div>
+          <div id="voice-banner">音声待機中…</div>
+          <div id="incoming-alert">敵の魔弾接近！「シールド」で防御！</div>
+        </div>
+
+        <div class="hud-controls-top">
+          <div class="hud-btn-row">
+            <button id="btn-cam" class="icon-btn" type="button">📷 ARカメラ: オフ</button>
+            <button id="btn-mic" class="icon-btn" type="button">🎙️ 音声詠唱: オフ</button>
+            <button id="btn-mute" class="icon-btn" type="button">🔊 音声</button>
+          </div>
+          <div id="marker-panel" aria-label="杖先マーカー設定">
+            <span id="marker-status" class="marker-status">○ マーカー探索中</span>
+            <button class="marker-btn selected" data-marker="red" type="button" title="赤マーカーを追跡">
+              <span class="marker-swatch" style="background:#ff4252;color:#ff4252"></span>赤
+            </button>
+            <button class="marker-btn" data-marker="green" type="button" title="緑マーカーを追跡">
+              <span class="marker-swatch" style="background:#38e882;color:#38e882"></span>緑
+            </button>
+            <button class="marker-btn" data-marker="blue" type="button" title="青・シアンマーカーを追跡">
+              <span class="marker-swatch" style="background:#38c8ff;color:#38c8ff"></span>青
+            </button>
+            <button class="marker-btn" data-marker="bright" type="button" title="明るい光源や動きを追跡">
+              <span class="marker-swatch" style="background:#fff2b0;color:#fff2b0"></span>光
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div id="callout"></div>
+
+      <div class="hud-bottom">
+        <div id="media-alert" role="status" aria-live="polite">
+          <div id="media-alert-text"></div>
+          <div class="media-alert-actions">
+            <button id="btn-reconnect" class="reconnect-btn" type="button">🔄 カメラ・マイクを再接続</button>
+            <button id="btn-dismiss-alert" class="dismiss-btn" type="button">閉じる</button>
+          </div>
+        </div>
+        <div id="mode-hint" class="mode-hint">呪文を詠唱して杖を上から下へ振る / 画面クリックで発動 ・ [1〜4] 呪文切替</div>
+        <div class="spell-bar">
+          <button class="spell-btn selected" data-spell="ignis" style="--spell-color: var(--ignis)" type="button">
+            <div class="spell-cd-overlay"></div>
+            <div class="spell-top"><span class="spell-key">1</span><span class="spell-role">攻撃・炎</span></div>
+            <div class="spell-name">ファイア</div>
+          </button>
+          <button class="spell-btn" data-spell="glacies" style="--spell-color: var(--glacies)" type="button">
+            <div class="spell-cd-overlay"></div>
+            <div class="spell-top"><span class="spell-key">2</span><span class="spell-role">足止め・氷</span></div>
+            <div class="spell-name">アイス</div>
+          </button>
+          <button class="spell-btn" data-spell="ventus" style="--spell-color: var(--ventus)" type="button">
+            <div class="spell-cd-overlay"></div>
+            <div class="spell-top"><span class="spell-key">3</span><span class="spell-role">吹飛ばし・雷</span></div>
+            <div class="spell-name">サンダー</div>
+          </button>
+          <button class="spell-btn" data-spell="aegis" style="--spell-color: var(--aegis)" type="button">
+            <div class="spell-cd-overlay"></div>
+            <div class="spell-top"><span class="spell-key">4</span><span class="spell-role">防御・盾</span></div>
+            <div class="spell-name">シールド</div>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Title Overlay -->
+    <div id="title-screen" class="overlay-screen">
+      <div class="arcane-frame">
+        <div class="arcane-subtitle">ARCANE WAND DUEL AR</div>
+        <h1 class="arcane-title">秘術の杖・AR決闘</h1>
+        <p class="arcane-desc">
+          杖の先に赤いマーカー（赤・緑・青・光に切替可）を付けて照準を合わせ、呪文を詠唱して杖を上から下へ振ることで魔法を発動し、古代の魔導構築物を撃退せよ。<br>
+          カメラ・マイクなしでもマウス・タッチ・キー操作ですぐに遊べます。
+        </p>
+        <div class="spell-guide">
+          <div class="spell-guide-item">
+            <strong style="color: var(--ignis)">1. ファイア（炎撃）</strong>
+            灼熱の魔弾で敵に大ダメージ（氷結中の敵にさらに大ダメージ）
+          </div>
+          <div class="spell-guide-item">
+            <strong style="color: var(--glacies)">2. アイス（氷結）</strong>
+            敵を氷晶に閉じ込め、数秒間動きを完全に止める
+          </div>
+          <div class="spell-guide-item">
+            <strong style="color: var(--ventus)">3. サンダー（雷撃）</strong>
+            雷撃の衝撃波で敵を空間の奥へと吹き飛ばす（威力は控えめ）
+          </div>
+          <div class="spell-guide-item">
+            <strong style="color: var(--aegis)">4. シールド（防御）</strong>
+            光の防壁を展開し、敵の魔法攻撃を弾き返す
+          </div>
+        </div>
+        <div class="cta-row">
+          <button id="btn-start" class="primary-btn" type="button">決闘を開始</button>
+          <button id="btn-start-ar" class="secondary-btn" type="button">カメラ＆音声で開始</button>
+        </div>
+        <div id="title-policy-note" class="title-policy-note"></div>
+      </div>
+    </div>
+
+    <!-- End Overlay -->
+    <div id="end-screen" class="overlay-screen hidden">
+      <div class="arcane-frame">
+        <div id="end-subtitle" class="arcane-subtitle">DUEL FINISHED</div>
+        <h2 id="end-title" class="arcane-title">決闘終了</h2>
+        <p id="end-desc" class="arcane-desc">魔導書庫の防衛戦が完了しました。</p>
+        <div class="result-stats">
+          <div class="result-stat-box">
+            <span>最終得点</span>
+            <strong id="final-score">0</strong>
+          </div>
+          <div class="result-stat-box">
+            <span>到達ウェーブ</span>
+            <strong id="final-wave">1</strong>
+          </div>
+          <div class="result-stat-box">
+            <span>最高記録</span>
+            <strong id="best-score">0</strong>
+          </div>
+        </div>
+        <div class="cta-row">
+          <button id="btn-retry" class="primary-btn" type="button">もう一度決闘する</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="dist/bundle.js"></script>
+</body>
+</html>
